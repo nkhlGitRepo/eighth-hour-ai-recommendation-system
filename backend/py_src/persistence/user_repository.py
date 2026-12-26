@@ -117,6 +117,7 @@ class UserRepository:
         now = time.time()
         expires_at = now + AUTH_TOKEN_EXPIRY_DAYS * 86400
         with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM auth_tokens WHERE expires_at < ?", (now,))
             conn.execute(
                 "INSERT INTO auth_tokens (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                 (token, user_id, now, expires_at),

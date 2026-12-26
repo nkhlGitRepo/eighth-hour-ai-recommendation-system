@@ -53,8 +53,8 @@ edits to the brand's files, listed in `build_theme.py`.
 
 **Fit feedback** ("Share Your Fit Feedback") is saved against her anonymous id, the
 product and the size check. Nothing reads it yet — using it to adjust her sizes is a
-planned engine feature — and on the free hosting it's lost whenever the API
-restarts.
+planned engine feature. On the free hosting it only survives a restart once the data
+backup is set up ([backend/DATA_BACKUP.md](../backend/DATA_BACKUP.md)).
 
 ## How it works
 
@@ -72,7 +72,8 @@ restarts.
 - **Measurements stay on the server.** Once entered, they are never sent back to a
   browser. A backup of the profile is kept in her browser, **encrypted** with a key
   only the API has, so the profile survives the API's free hosting wiping its
-  database on restart.
+  database on restart. With the data backup set up, the API also keeps an encrypted
+  copy of its whole database elsewhere ([backend/DATA_BACKUP.md](../backend/DATA_BACKUP.md)).
 
 ## Secrets (in `shopify/private/`, never committed)
 
@@ -155,9 +156,9 @@ Customers can also delete their own profile from the My Style page.
 
 1. Check nobody has edited the base theme since the working copy was made; if they
    have, make a fresh copy of it, pull it, rebuild and push.
-2. Move the API to a paid Render plan with a persistent disk (the free plan sleeps
-   after 15 minutes and wipes its database on restart; the browser backup restores
-   profiles, but a paid plan is the robust setup).
+2. Set up the data backup ([backend/DATA_BACKUP.md](../backend/DATA_BACKUP.md)): the free
+   plan wipes its database on restart. It also sleeps after 15 minutes without traffic,
+   which UptimeRobot's checks prevent.
 3. Publish the working copy (Online Store → Themes → Publish) and remove the store
    password when ready. The previous theme stays in the library for rollback.
 

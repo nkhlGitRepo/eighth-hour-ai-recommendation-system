@@ -6,9 +6,11 @@
 # Free plan caveats:
 #   - The service sleeps after 15 minutes without traffic; the next request
 #     waits ~30-60 s while it wakes.
-#   - The disk is temporary, so accounts and saved profiles are wiped whenever
-#     the service restarts, sleeps or redeploys. To keep them, switch to a paid
-#     plan and uncomment the disk below (DATABASE_PATH then points into it).
+#   - The disk is temporary, so it is wiped whenever the service restarts, sleeps
+#     or redeploys. BACKUP_DATABASE_URL, set in the Render dashboard (never here:
+#     it contains a password), keeps the data in a free Postgres and puts it back
+#     at each start. See backend/DATA_BACKUP.md.
+#   - A paid plan could use the disk below instead (DATABASE_PATH points into it).
 services:
   - type: web
     name: eighth-hour-api

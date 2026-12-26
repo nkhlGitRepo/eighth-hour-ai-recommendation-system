@@ -202,6 +202,7 @@ logging in on one does not log you in on the other. Pick one and stay on it.
 | `SIZING_PROVIDER` | `mediapipe` | Which sizing backend to use. `mediapipe` analyses the photo; `mock` returns the same fixed measurements for every image and tells the customer so. Both an unknown name and a selected-but-uninstalled `mediapipe` fail at startup rather than silently falling back. |
 | `MEDIAPIPE_POSE_MODEL` | auto-downloaded | Path to a `.task` pose model, if you'd rather supply your own than let it fetch one. |
 | `MYSTYLE_THEME_SECRET`, `MYSTYLE_SERVER_KEY` | unset (store integration off) | The Shopify store integration's secrets; see [shopify/README.md](shopify/README.md). Unset, every `/shopify/*` request is refused. Set them in the host's dashboard, never in a file here. |
+| `BACKUP_DATABASE_URL` | unset (no backup) | A Postgres address to keep an encrypted copy of the database in, for hosts that wipe the disk on restart; see [backend/DATA_BACKUP.md](backend/DATA_BACKUP.md). Contains a password: set it in the host's dashboard, never in a file here. |
 | `CATALOG_SYNC_TOKEN` | unset (sync off) | Secret a caller must send as the `X-Catalog-Sync-Token` header to use `POST /catalog/sync`, which replaces the whole catalog. Unset, the endpoint refuses every request (403); a missing or wrong header gets 401. Use a long random value, e.g. `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 
 ---
@@ -397,13 +398,15 @@ python scripts/render_size_guide.py            # rewrite the page from the chart
 python scripts/render_size_guide.py --check     # exit 1 if it is stale
 ```
 
-**Revising the chart also means migrating saved profiles.** `size_recommendation_by_category` is
-computed once at the end of intake and then read back verbatim — `/account/profile` displays it, and
+**Saved profiles follow the chart by themselves.** Loading a profile whose sizes aren't what today's
+chart gives recalculates it from the measurements (`BodyShapeProfiler.refresh_if_outdated`). The
+script below does the same to the stored rows, for anything that reads them directly. Why it matters:
+`size_recommendation_by_category` is computed once at the end of intake and then read back — `/account/profile` displays it, and
 `/fit-check` passes it to M7 as `known_size`, which *forces* it as the recommended size. So a chart
 revision leaves returning customers holding the old chart's answer scored against the new one: the
 panel recommends S, shows XS scoring higher, and then reports that its own recommendation "runs large
-in the bust". Their body hasn't changed; only the stored label is wrong. After any edit to
-`SIZE_CHART_SOURCE`, run:
+in the bust". Their body hasn't changed; only the stored label is wrong. To update the rows after
+an edit to `SIZE_CHART_SOURCE`:
 
 ```bash
 python scripts/migrate_stored_size_profiles.py --dry-run   # report what would change
@@ -711,7 +714,9 @@ than testing shoulder specifically.
 **What it does.** Keeps accounts, sessions, consent records and history across restarts.
 
 **How it works.** SQLite via `SessionRepository` and `UserRepository`, created on first run. No
-migration tooling — the schema is created idempotently at startup.
+migration tooling — the schema is created idempotently at startup. On a host that wipes the disk
+(Render's free plan), an encrypted copy in a free Postgres database brings everything back after each
+restart: [backend/DATA_BACKUP.md](backend/DATA_BACKUP.md).
 
 > **Note:** `backend/intake_sessions.db` is currently tracked in git and contains password hashes and
 > auth tokens. It should be untracked (`git rm --cached backend/intake_sessions.db` plus a
@@ -1171,7 +1176,7 @@ backend/
     modules/                  M1-M10
     guardrails/               auth, consent, validation, audit, image checks
     providers/                sizing providers + anthropometry math
-    persistence/              SQLite repositories
+    persistence/              SQLite repositories, and the copy that outlives a restart
     utils/                    shared sizing, math, errors, logging
   scripts/
     check_running_server.py   Is the API running this working copy?
@@ -1179,7 +1184,7 @@ backend/
     enrich_catalog_from_source.py  Pull length/fit/model data out of the cache
     migrate_stored_size_profiles.py  Recompute saved sizes after a chart change
     verify_pose_provider.py   Exercise the pose model outside pytest
-  tests/                      1,179 tests
+  tests/                      1,415 tests
 Base_Website/
   serve.py                    no-cache dev server
   diagnose.html               session troubleshooting page

@@ -8,6 +8,7 @@ Website calls this API to get styling recommendations.
 from fastapi import FastAPI, HTTPException, Query, Header, Depends, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from typing import List, Optional
 import hashlib
@@ -34,6 +35,7 @@ from py_src.guardrails.image_validation import (
     ImageTooLargeError,
     MAX_IMAGE_BYTES,
 )
+from py_src.persistence.backup import DataBackup
 from py_src.persistence.session_repository import SQLiteSessionRepository
 from py_src.persistence.user_repository import UserRepository
 from py_src.utils.errors import ModuleError, GuardrailError, AuthError
@@ -189,6 +191,9 @@ new_releases_feed = NewReleasesFeed(
     consent_tracker=consent_tracker,
 )
 learning_loop = LearningLoop(session_repo=session_repo, consent_tracker=consent_tracker)
+# Keeps the database through restarts, which wipe this server's disk. Off unless
+# BACKUP_DATABASE_URL is set.
+data_backup = DataBackup.from_environment(session_repo.db_path)
 
 
 # =========================================================================
@@ -207,6 +212,17 @@ async def load_products():
             logger.info(f"Loaded {len(products)} products from products.json", {})
         except Exception as e:
             logger.error(f"Failed to load products.json: {str(e)}", {})
+
+
+@app.on_event("startup")
+async def restore_saved_data():
+    """Before the first customer is served, and after every table exists."""
+    data_backup.start()
+
+
+@app.on_event("shutdown")
+async def save_remaining_data():
+    data_backup.stop()
 
 
 # =========================================================================
@@ -476,6 +492,8 @@ async def health_check():
         "version": "1.0.0",
         "started_at": PROCESS_STARTED_AT,
         "fingerprint": runtime_fingerprint(),
+        # Whether customers' data would survive a restart right now.
+        "backup": data_backup.status(),
     }
 
 
@@ -1793,11 +1811,28 @@ async def store_fit_feedback(request: StoreFeedbackRequest, customer: dict = Dep
         _store_errors("feedback", err)
 
 
+async def _delete_customer_data(user_id: str) -> dict:
+    """
+    Delete everything kept about one customer, here and in the saved copy. If
+    the copy can't be reached this says so instead of reporting success: what is
+    left in it would come back at the next restart.
+    """
+    unreachable = HTTPException(
+        status_code=503, detail="We couldn’t finish deleting your data just now. Please try again in a few minutes.")
+    # First, so that anything not yet put back after a restart is here to delete.
+    if not await run_in_threadpool(data_backup.sync):
+        raise unreachable
+    removed = session_repo.delete_user_data(user_id)
+    if not await run_in_threadpool(data_backup.sync):
+        raise unreachable
+    return removed
+
+
 @app.delete("/shopify/profile")
 async def store_delete_profile(customer: dict = Depends(get_store_customer)):
     """"Delete my style profile": everything kept about her."""
     try:
-        session_repo.delete_user_data(customer["user_id"])
+        await _delete_customer_data(customer["user_id"])
         return {"deleted": True}
     except Exception as err:
         _store_errors("profile deletion", err)
@@ -1817,7 +1852,7 @@ async def store_admin_delete_customer(
         theme_auth.verify_admin_token(x_mystyle_admin)
         if request.store not in theme_auth.STORES or not request.customer_id.isdigit():
             raise HTTPException(status_code=400, detail="Unknown store or malformed customer id")
-        removed = session_repo.delete_user_data(theme_auth.user_id_for(request.store, request.customer_id))
+        removed = await _delete_customer_data(theme_auth.user_id_for(request.store, request.customer_id))
         return {"deleted": True, "removed": removed}
     except Exception as err:
         _store_errors("admin deletion", err)

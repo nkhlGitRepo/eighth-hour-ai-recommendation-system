@@ -262,7 +262,8 @@ class BodyShapeProfiler:
     @classmethod
     def refresh_if_outdated(cls, profile, measurements):
         """
-        Recompute a stored profile that was made by an older PROFILE_VERSION.
+        Recompute a stored profile that was made by an older PROFILE_VERSION,
+        or whose sizes aren't the ones today's size chart gives.
 
         Profiles are computed once, when intake finishes, and read back from the
         database afterwards -- so a change to these rules would otherwise never
@@ -274,9 +275,7 @@ class BodyShapeProfiler:
         Returns the stored profile unchanged when it is current, or when it can't
         be recomputed honestly (missing or invalid measurements).
         """
-        if not isinstance(profile, dict) or profile.get("profile_version") == cls.PROFILE_VERSION:
-            return profile
-        if not isinstance(measurements, dict):
+        if not isinstance(profile, dict) or not isinstance(measurements, dict):
             return profile
         if not InputValidator.validate_measurements(measurements)["valid"]:
             return profile
@@ -286,6 +285,11 @@ class BodyShapeProfiler:
             global _refresh_profiler
             if _refresh_profiler is None:
                 _refresh_profiler = cls()
+            if profile.get("profile_version") == cls.PROFILE_VERSION:
+                sizes = _refresh_profiler._recommend_sizes(
+                    profile.get("shape_class"), measurements["bust"], measurements["waist"], measurements["hips"])
+                if profile.get("size_recommendation_by_category") == sizes:
+                    return profile
             return _refresh_profiler.profile(measurements)
         except Exception as err:
             logger.warn("Could not refresh stored shape profile", {"error": str(err)})
