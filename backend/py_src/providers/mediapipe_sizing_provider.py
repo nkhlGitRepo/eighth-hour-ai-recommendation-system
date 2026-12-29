@@ -34,10 +34,11 @@ from py_src.providers.anthropometry import (
     MIN_HEAD_ROOM_SHARE,
     HAND_HALF_WIDTH_CM,
     UPPER_ARM_HALF_WIDTH_CM,
-    circumferences_from_breadths,
+    bust_and_hips_from_breadths,
     combined_scale,
     silhouette_breadths,
     waist_from_proportions,
+    whole_body_scale,
 )
 from py_src.constants import (
     HIP_SIZE_BOUNDARIES,
@@ -75,6 +76,12 @@ ARM_SEGMENTS = tuple(
         (wrist, pinky, HAND_HALF_WIDTH_CM),
     )
 )
+
+# Which version of the photo maths produced a stored measurement. Raise it when
+# the same photo would give different numbers. 2 (December 2026): head-to-feet
+# scale, and the natural waist rather than one nearer the navel, so earlier
+# photo waists read several cm larger.
+MEASUREMENT_VERSION = 2
 
 # Photos are analysed at a bounded size. A phone photo can be 4000 x 6000;
 # its float person mask alone would be ~100 MB on a server with 512 MB. And the
@@ -420,6 +427,12 @@ class MediaPipeSizingProvider(SizingProvider):
                 "M2",
             )
 
+        # Head to feet is the better ruler whenever both are in the photo.
+        body_scale = whole_body_scale(
+            mask, landmarks[NOSE].y * height_px, ankle_mid_y, height_cm, cm_per_px)
+        if body_scale is not None:
+            cm_per_px, scale_source = body_scale, "whole body"
+
         # Now the scale is known: is there room for a real head above the nose?
         head_room_px = landmarks[NOSE].y * height_px
         if head_room_px * cm_per_px < MIN_HEAD_ROOM_SHARE * HEAD_TOP_ABOVE_NOSE_CM:
@@ -436,16 +449,16 @@ class MediaPipeSizingProvider(SizingProvider):
             cm_per_px=cm_per_px,
         )
         derived, unread = self._circumferences_or_fallback(
-            breadths, usual_top_size, usual_bottom_size)
+            breadths, usual_top_size, usual_bottom_size, height_cm)
         derived["shoulder_cm"] = round(shoulder_breadth_px * cm_per_px, 1)
 
         anchored_fields = self._steady_with_stated_sizes(
             derived, usual_top_size, usual_bottom_size)
         waist_needs_checking = False
         if self._stated_size(usual_top_size) and self._stated_size(usual_bottom_size):
-            # The size chart predicts the waist badly (see
-            # anthropometry.waist_from_proportions); the photo's proportions,
-            # read against the bust and hips just anchored, do much better.
+            # The photo's proportions, read against the bust and hips just
+            # anchored, predict the waist better than one size's chart row does
+            # (see anthropometry.waist_from_proportions).
             clear = breadths["quality"]["waist"] == "clear" and breadths["quality"]["hips"]
             derived["waist"], used_photo = waist_from_proportions(
                 derived["bust"], derived["hips"],
@@ -491,7 +504,7 @@ class MediaPipeSizingProvider(SizingProvider):
             unit="cm",
             confidence_scores=confidences,
             provider="mediapipe_pose",
-            provider_version=f"mediapipe-1.x/{self._variant}",
+            provider_version=f"mediapipe-1.x/{self._variant}/{MEASUREMENT_VERSION}",
         )
 
     @property
@@ -776,7 +789,7 @@ class MediaPipeSizingProvider(SizingProvider):
         "from your sides, or enter your measurements manually."
     )
 
-    def _circumferences_or_fallback(self, breadths, usual_top_size, usual_bottom_size):
+    def _circumferences_or_fallback(self, breadths, usual_top_size, usual_bottom_size, height_cm):
         """
         Circumferences from the outline breadths. A field the outline couldn't
         show (the arms covered it) takes the chart value for the size the
@@ -803,10 +816,12 @@ class MediaPipeSizingProvider(SizingProvider):
             logger.info("Rejected photo: outline hidden", {"quality": breadths["quality"]})
             raise ModuleError(self.ARMS_GUIDANCE, "M2")
 
-        readable = {f: (breadths[f] if breadths[f] is not None else 1.0) for f in fields}
-        derived = circumferences_from_breadths(readable)
+        derived = bust_and_hips_from_breadths(height_cm, breadths)
         for field in unread:
             derived[field] = round(STANDARD_SIZE_CHART[stated[field]][field], 1)
+        if breadths["waist"] is not None:
+            derived["waist"], _ = waist_from_proportions(
+                derived["bust"], derived["hips"], breadths["waist"], breadths["hips"])
         return derived, unread
 
     def _steady_with_stated_sizes(

@@ -69,8 +69,8 @@ STANDING = {
 }
 
 # Half-widths (px) of the synthetic body's outline at the bust, waist and hip
-# lines. With STANDING at 170 cm (~0.166 cm/px) this is ~88/67/96 cm.
-AVERAGE_BODY = (75, 70, 100)
+# lines. With STANDING at 170 cm (~0.15 cm/px) this is ~85/65/94 cm.
+AVERAGE_BODY = (83, 77, 110)
 
 
 def body_mask(points=None, body=AVERAGE_BODY):
@@ -181,8 +181,8 @@ class TestStandingPoseProducesRealMeasurements:
 
     def test_different_bodies_give_different_measurements(self):
         """The core difference from the placeholder provider."""
-        slim = provider_with_landmarks(STANDING, body=(65, 55, 85))
-        full = provider_with_landmarks(STANDING, body=(95, 90, 115))
+        slim = provider_with_landmarks(STANDING, body=(72, 61, 94))
+        full = provider_with_landmarks(STANDING, body=(105, 100, 127))
 
         a = slim.extract_from_image(b"x", "image/jpeg", 170.0)
         b = full.extract_from_image(b"x", "image/jpeg", 170.0)
@@ -196,8 +196,8 @@ class TestStandingPoseProducesRealMeasurements:
         is what is measured now: identical landmarks, fuller outline, larger
         measurements, and a waist-to-hip ratio that follows the body.
         """
-        slim = provider_with_landmarks(STANDING, body=(70, 55, 95))
-        full = provider_with_landmarks(STANDING, body=(95, 85, 100))
+        slim = provider_with_landmarks(STANDING, body=(77, 61, 105))
+        full = provider_with_landmarks(STANDING, body=(105, 94, 110))
         a = slim.extract_from_image(b"x", "image/jpeg", 165.0)
         b = full.extract_from_image(b"x", "image/jpeg", 165.0)
         assert b.bust > a.bust + 15

@@ -10,8 +10,7 @@ WHAT THIS IS AND ISN'T
 A frontal photo shows how WIDE the body is at each height. Tape measurements
 go all the way AROUND. This module measures the width of the person's actual
 outline (MediaPipe's segmentation mask) at the bust, waist and hip lines, and
-converts each width to a circumference with the ratio real bodies show between
-the two.
+converts those widths to circumferences the way real, measured women's do.
 
 It replaces an estimator that never looked at the body at all. That one took
 the distance between the shoulder JOINTS and between the hip JOINTS and scaled
@@ -21,15 +20,26 @@ bodies were; fuller figures always came out too small (a tester measuring
 107/90/107 was told 82/66/92); and waist and hips both came from the one hip
 breadth, so every photo produced the same waist-to-hip ratio, 0.717.
 
-Every constant below comes from ANSUR II, the 2012 US Army anthropometric
-survey (1,986 women, summary statistics in Gordon et al., NATICK/TR-15/007).
-None is fitted to test photos. What remains approximate, stated plainly:
+WHERE THE NUMBERS COME FROM
+---------------------------
+Two US Army surveys, both released for unlimited public use:
+  - ANSUR, 1988: 2,208 women (Gordon et al., NATICK/TR-89/044)
+  - ANSUR II, 2012: 1,986 women (Gordon et al., NATICK/TR-15/007)
+
+A survey has tape measurements but no photos, so the photos were made: a 3D body
+(Anny, NAVER, Apache 2.0; its shapes are CC0) was shaped to each woman's own
+measurements, photographed by a virtual phone at ordinary distances, heights and
+arm positions, and read by THIS module. The relationships below are robust
+(Huber) fits between what this module read and what the tape said. Nothing is
+fitted to a test photo, a customer or any other data set.
+
+What remains approximate, stated plainly:
 
   - Depth is invisible head-on. The breadth-to-circumference ratio is the
     population's; a body much deeper or shallower than average for its width
     reads correspondingly low or high.
-  - Scale comes from the customer's stated height and the body's proportions,
-    which vary between people by a few percent.
+  - Scale comes from the customer's stated height, so shoes and hair count a
+    little; in a cropped photo it comes from the body's proportions instead.
   - Clothing is measured as part of the outline, so loose garments read large.
 
 That is why the customer's usual sizes are required alongside a photo: the size
@@ -48,18 +58,25 @@ _BUTTOCK_HEIGHT = 83.37        # fullest point of the seat
 
 # --- Vertical scale ------------------------------------------------------
 #
-# Converting pixels to centimetres needs a known real length. We have the
-# customer's height, but the top of the head and the soles of the feet are both
-# unreliable in a photo (hair, shoes, cropping), so the scale is read from two
-# spans whose share of stature is known:
-#   - shoulder to ankle (long, so least sensitive to landmark jitter, but only
-#     usable when the feet are actually in the photo), and
-#   - shoulder to hip (visible in nearly every photo).
-ACROMION_HEIGHT_RATIO = _ACROMIAL_HEIGHT / _STATURE          # 0.820
-ANKLE_HEIGHT_RATIO = 0.039                                   # lateral malleolus
-HIP_LANDMARK_HEIGHT_RATIO = _TROCHANTERION_HEIGHT / _STATURE  # 0.519
-SHOULDER_TO_ANKLE_RATIO = ACROMION_HEIGHT_RATIO - ANKLE_HEIGHT_RATIO      # 0.781
-SHOULDER_TO_HIP_RATIO = ACROMION_HEIGHT_RATIO - HIP_LANDMARK_HEIGHT_RATIO  # 0.301
+# Converting pixels to centimetres needs a known real length: the customer's
+# height. When the head and feet are both in the photo, that is simply the
+# outline from top to bottom (see whole_body_scale).
+#
+# In a cropped photo it is read from two spans between joints instead, each a
+# known share of stature. The shares are where MediaPipe PLACES the joints, not
+# where an anatomist would: its shoulder sits below the acromion and its ankle,
+# seen by a phone looking slightly down, above the malleolus. Taking the
+# anatomical heights (0.301 and 0.781) made every centimetre ~10% too long, on
+# real photos and virtual ones alike.
+SHOULDER_TO_ANKLE_RATIO = 0.713
+SHOULDER_TO_HIP_RATIO = 0.276
+
+# The whole outline and the joints measure the same body, so the two scales
+# agree to within this (one standard deviation over the virtual photos). A gap
+# of more than four means the outline isn't head to foot: a raised arm, a hem
+# hiding the feet, something held overhead.
+SCALE_AGREEMENT_SD = 0.027
+MAX_SCALE_DISAGREEMENT = 4 * SCALE_AGREEMENT_SD
 
 # The two spans must agree. Their ratio is ~0.385 for real standing bodies; a
 # photo with the feet cropped off still gets ankle landmarks -- MediaPipe
@@ -118,13 +135,18 @@ UPPER_ARM_HALF_WIDTH_CM = 30.56 / math.pi / 2   # 4.9
 FOREARM_HALF_WIDTH_CM = 26.41 / math.pi / 2     # 4.2
 HAND_HALF_WIDTH_CM = 7.82 / 2                   # 3.9
 
-# --- Width -> circumference --------------------------------------------------
+# --- Widths -> circumferences ------------------------------------------------
 #
-# The ratio of mean circumference to mean breadth in ANSUR II. It carries the
-# body's depth and its not-quite-elliptical cross-section in one number.
-BUST_CIRCUMFERENCE_PER_BREADTH = 94.69 / 26.93    # chest circumference / breadth
-WAIST_CIRCUMFERENCE_PER_BREADTH = 86.09 / 29.99   # waist circumference / breadth
-HIP_CIRCUMFERENCE_PER_BREADTH = 102.12 / 35.38    # buttock circumference / hip breadth
+# (constant, per cm of height, per cm of bust, waist and hip width). The widths
+# are used together because they inform each other: arms join the body right at
+# the bust line, so the bust is the width this module reads least cleanly.
+_BUST_FROM_WIDTHS = (18.6358, 0.0403, 0.5789, 1.8812, 0.0675)
+_HIPS_FROM_WIDTHS = (-6.9916, 0.1579, 0.0037, 0.8349, 1.6449)
+
+# (constant, per cm of height, per cm of its own width), for a photo where the
+# arms hide one of the others.
+_BUST_FROM_OWN_WIDTH = (15.0982, 0.1686, 1.8323)
+_HIPS_FROM_OWN_WIDTH = (-13.6312, 0.1834, 2.3326)
 
 
 def pixels_to_cm_scale(shoulder_to_ankle_px: float, height_cm: float) -> float:
@@ -170,6 +192,41 @@ def combined_scale(shoulder_to_ankle_px, shoulder_to_hip_px, height_cm,
             from_ankles = pixels_to_cm_scale(shoulder_to_ankle_px, height_cm)
             return (from_ankles + from_torso) / 2, "both"
     return from_torso, "torso"
+
+
+def _body_rows(mask, nose_y, ankle_y):
+    """
+    First and last row of the person, followed outward from the nose and the
+    ankles, so a stray speck elsewhere in the mask can't stretch the body.
+    None if the mask is empty at either.
+    """
+    import numpy as np
+    filled = np.asarray(mask).any(axis=1)
+    last = len(filled) - 1
+    top = min(max(int(nose_y), 0), last)
+    bottom = min(max(int(ankle_y), 0), last)
+    if not filled[top] or not filled[bottom]:
+        return None
+    while top > 0 and filled[top - 1]:
+        top -= 1
+    while bottom < last and filled[bottom + 1]:
+        bottom += 1
+    return top, bottom
+
+
+def whole_body_scale(mask, nose_y, ankle_y, height_cm, joint_scale):
+    """
+    Centimetres per pixel from the outline's full height, head to feet -- or
+    None when that isn't the customer's height: the outline touches the top or
+    bottom edge (cropped), or it disagrees with the joints' scale.
+    """
+    rows = _body_rows(mask, nose_y, ankle_y)
+    if rows is None or rows[0] == 0 or rows[1] == len(mask) - 1:
+        return None
+    scale = height_cm / (rows[1] - rows[0] + 1)
+    if abs(joint_scale / scale - 1) > MAX_SCALE_DISAGREEMENT:
+        return None
+    return scale
 
 
 def _torso_run(row, mid_x):
@@ -297,74 +354,67 @@ def silhouette_breadths(mask, shoulder_y, hip_y, mid_x, arm_segments, cm_per_px)
             widths, quality[field] = usable, "estimated"
         else:
             widths, quality[field] = None, None
-        result[field] = round(_percentile(widths, q) * cm_per_px, 1) if widths else None
+        # Not rounded: the waist is read from the ratio of two of these, and
+        # rounding them first would move it by a few millimetres.
+        result[field] = _percentile(widths, q) * cm_per_px if widths else None
     result["quality"] = quality
     return result
 
 
-def circumferences_from_breadths(breadths: dict) -> dict:
-    """Bust, waist and hip circumferences (cm) from outline breadths (cm)."""
+def _linear(coefficients, values):
+    return coefficients[0] + sum(c * v for c, v in zip(coefficients[1:], values))
+
+
+def bust_and_hips_from_breadths(height_cm, breadths):
+    """
+    Bust and hip circumferences (cm) from the outline breadths (cm) and height.
+    A field is None only if its own breadth couldn't be read.
+    """
+    bust, waist, hips = (breadths[f] for f in ("bust", "waist", "hips"))
+    if None not in (bust, waist, hips):
+        widths = (height_cm, bust, waist, hips)
+        return {"bust": round(_linear(_BUST_FROM_WIDTHS, widths), 1),
+                "hips": round(_linear(_HIPS_FROM_WIDTHS, widths), 1)}
     return {
-        "bust": round(breadths["bust"] * BUST_CIRCUMFERENCE_PER_BREADTH, 1),
-        "waist": round(breadths["waist"] * WAIST_CIRCUMFERENCE_PER_BREADTH, 1),
-        "hips": round(breadths["hips"] * HIP_CIRCUMFERENCE_PER_BREADTH, 1),
+        "bust": None if bust is None else round(_linear(_BUST_FROM_OWN_WIDTH, (height_cm, bust)), 1),
+        "hips": None if hips is None else round(_linear(_HIPS_FROM_OWN_WIDTH, (height_cm, hips)), 1),
     }
 
 
 # --- Waist from proportions --------------------------------------------------
 #
-# The waist is the measurement the size chart predicts worst: it pairs each
-# hip size with a fashion-proportioned waist ~25 cm smaller, while most women's
-# waists are fuller relative to their hips. Held inside the chart's waist band
-# for the stated bottom size, the estimate was biased ~8 cm low.
+# The NATURAL waist: the narrowest part, where the measurements form asks the
+# customer to put the tape and what the official size chart's waist column is.
+# (The 1988 survey taped it separately from the waist at the navel, which is
+# ~7 cm larger. For the bust and hips of each size on the chart, its women's
+# natural waists average within about 1 cm of the chart's waist.)
 #
-# What a front photo does measure reliably is PROPORTION: the waist's width
+# What a front photo measures most reliably is PROPORTION: the waist's width
 # relative to the hips' in the same photo, which no scale error can distort.
 # Combined with the bust and hips the stated sizes pin down, it predicts the
-# waist far better than either alone.
+# waist far better than any of them alone: on virtual photos of 2,085 women,
+# each predicted from the others, 1.9 cm average error, against 3.6 cm for the
+# chart's waist at the stated size.
 #
-# Fitted on the BodyM dataset's training split -- 1,962 front silhouettes of
-# 711 women with measured waists -- using this module's own silhouette_breadths,
-# so the coefficients describe the widths this code actually reads. Then
-# checked, untouched, on BodyM's two test sets:
-#
-#                                      waist error (cm)   within 2 cm
-#   test A (41 women, controlled)      6.4 -> 2.7          14% -> 46%
-#   test B (229 women, in the wild)    6.9 -> 3.6          13% -> 35%
-#
-# BodyM: Ruiz, Liu, Maier, et al., "Human Body Measurement Estimation with
-# Adversarial Augmentation" (Amazon), registry.opendata.aws/bodym. Licensed
-# Creative Commons Attribution (the registry lists CC BY-NC 4.0, the linked
-# text CC BY 4.0 -- confirm which before relying on it commercially).
-#
-# BodyM photos are of fitted clothing. Loose clothing hides the waist, widening
-# its outline and raising the estimate, so the photo guidance asks for fitted
-# clothing. Loose clothing only ever pushes the ratio UP, so it is capped at the
-# top of the range seen in BodyM -- a garment can't push the estimate past real
-# proportions -- but not floored: a ratio below the range is a genuinely
-# defined waist, and flooring it threw that away.
-#
-# Known limit: BodyM has no one with a waist under ~0.72 of their hips (fashion-
-# model proportions), so for very defined waists the model extrapolates and can
-# read a few cm high. Across BodyM's range it is 2-4 cm at every proportion,
-# where the chart-held waist was 11 cm low at a waist 0.84-0.90 of the hips and
-# 17 cm low above that.
-WAIST_MODEL_INTERCEPT = -59.2689
-WAIST_MODEL_PER_BUST_CM = 0.3096
-WAIST_MODEL_PER_HIPS_CM = 0.6958
-WAIST_MODEL_PER_WAIST_HIP_RATIO = 55.888
-WAIST_HIP_RATIO_CAP = 0.9417   # 99th percentile in BodyM training
+# Loose clothing hides the waist and only ever pushes the ratio UP, so it is
+# capped at the 99th percentile of the women measured -- a garment can't push
+# the estimate past real proportions -- but not floored: a ratio below the range
+# is a genuinely defined waist, and flooring it would throw that away.
+WAIST_MODEL_INTERCEPT = -46.4465
+WAIST_MODEL_PER_BUST_CM = 0.4941
+WAIST_MODEL_PER_HIPS_CM = 0.4198
+WAIST_MODEL_PER_WAIST_HIP_RATIO = 45.885
+WAIST_HIP_RATIO_CAP = 0.872
 
-# Same fit without the photo, for when the arms hide the waist: still much
-# better than the chart's waist (3.5 cm against 8.1 cm in cross-validation).
-WAIST_PRIOR_INTERCEPT = -32.2979
-WAIST_PRIOR_PER_BUST_CM = 0.6706
-WAIST_PRIOR_PER_HIPS_CM = 0.4912
+# Same fit without the photo, for when the arms hide the waist (2.2 cm).
+WAIST_PRIOR_INTERCEPT = -26.3696
+WAIST_PRIOR_PER_BUST_CM = 0.8012
+WAIST_PRIOR_PER_HIPS_CM = 0.2662
 
 
 def waist_from_proportions(bust_cm, hips_cm, waist_breadth=None, hip_breadth=None):
     """
-    Waist circumference (cm) from the bust and hips (cm) the stated sizes give,
+    Natural waist circumference (cm) from the bust and hips (cm) the stated sizes give,
     and the photo's waist and hip breadths when both were readable.
 
     Returns:

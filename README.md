@@ -14,9 +14,9 @@ Everything runs locally. There are no paid APIs, no external calls at runtime, a
 leaves the machine. Photo measurement uses a pose model that runs on your own CPU, and the uploaded
 image is held in memory and discarded — never written to disk.
 
-**Status:** 1,179 tests — 1,175 passing, 4 skipped by design (they need the real pose model, which
+**Status:** 1,434 tests — 1,430 passing, 4 skipped by design (they need the real pose model, which
 deadlocks under pytest; see [Testing](#testing)). The recommendation, sizing, fit-checking and
-history modules are complete. Photo measurement works but is deliberately weighted low — see
+history modules are complete. Photo measurement works, anchored on the sizes a customer states — see
 [Photo-based measurement](#5-photo-based-measurement-m2--providers) for the honest accuracy numbers.
 
 ---
@@ -528,10 +528,10 @@ and bottoms, and it estimates your bust, waist and hips. The sizes are required:
 against them. The photo is analysed on your own machine and never stored.
 
 **How it works, and what it's actually worth.** `MediaPipeSizingProvider` runs Google's BlazePose model locally and measures the **person's outline**
-(its segmentation mask) at the bust, waist and hip lines, converting each width to a circumference
-with the ratio real bodies show (`anthropometry.py`; every constant from ANSUR II, the 2012 US Army
-survey of 1,986 women, none fitted to test photos). Scale comes from the stated height via the
-shoulder-to-ankle and shoulder-to-hip spans, cross-checked against each other. Arms resting beside
+(its segmentation mask) at the bust, waist and hip lines, converting those widths to circumferences
+the way real, measured women's do (`anthropometry.py`). Scale comes from the stated height: when the
+head and feet are both in the photo, the outline from top to bottom *is* that height; in a cropped
+photo it is read from the shoulder-to-ankle and shoulder-to-hip spans instead. Arms resting beside
 the body are cut away at a typical arm width; rows where an arm crosses in front are skipped, and a
 measurement the arms hide entirely falls back to the stated size. Photos are refused only when there
 is nothing usable: no person, the head out of frame, or a pose the math can't handle.
@@ -547,43 +547,48 @@ for exactly the customers whose photo reads worst — several photos of one subj
 identical value. tanh is monotonic, so distinct photos stay distinct, and it saturates asymptotically
 so the band is approached but never crossed.
 
-**The waist is the exception.** The size chart pairs each hip size with a fashion-proportioned
-waist ~25 cm smaller, and most women's waists are fuller than that — held inside the chart's waist
-band, the estimate was biased ~8 cm low (11 cm low for a waist 0.84–0.90 of the hips, 17 cm above
-that). With both sizes stated, the waist instead comes from the anchored bust and hips plus the
-photo's **waist-to-hip width ratio** — a proportion, so no scale error reaches it — via a four-term
-model fitted on the BodyM dataset (`anthropometry.waist_from_proportions`). When the arms hide the
-waist, it falls back to the bust-and-hips term alone and asks the customer to check it. Loose
-clothing only ever widens the waist's outline, so the ratio is capped at the top of BodyM's range.
+**The waist** is the *natural* waist, the narrowest part: where the measurements form asks for the
+tape, and what the size chart's waist column is. With both sizes stated it comes from the anchored
+bust and hips plus the photo's **waist-to-hip width ratio** — a proportion, so no scale error reaches
+it (`anthropometry.waist_from_proportions`). When the arms hide the waist, it falls back to the bust
+and hips alone and asks the customer to check it. Loose clothing only ever widens the waist's
+outline, so the ratio is capped at the top of the range real women show.
 
-BodyM: Ruiz, Liu, Maier et al., *Human Body Measurement Estimation with Adversarial Augmentation*
-(Amazon), [registry.opendata.aws/bodym](https://registry.opendata.aws/bodym/) — 2,505 people,
-front and side silhouettes, measured girths. Licensed Creative Commons Attribution; the registry
-lists CC BY-NC 4.0 while the linked text is CC BY 4.0. **Confirm which applies before relying on
-the fitted coefficients commercially.**
+**Where the numbers come from.** Two US Army surveys released for unlimited public use: ANSUR (1988,
+2,208 women, NATICK/TR-89/044) and ANSUR II (2012, 1,986 women, NATICK/TR-15/007). They have tape
+measurements but no photos, so the photos were made: a 3D body ([Anny](https://github.com/naver/anny),
+Apache 2.0, body shapes CC0) was shaped to each woman's measurements, photographed by a virtual
+phone, and read by this same code. No customer photo or test photo is used to set any number.
 
 Every field the provider returns is clamped into the supported range before being stored, including
 the optional ones. `shoulder` originally wasn't, which is how an out-of-range value reached the
 database (see the invariant note under [Guardrails](#10-guardrails)).
 
-**Measured, October 2026, as shipped (stated sizes required).** BodyM's two test sets were never
-used to fit anything; the waist model was fitted on its training split only:
+**Measured, December 2026, as shipped (stated sizes required).** Mean error in cm, previous version
+in brackets:
 
-| BodyM test set (fitted clothing) | bust | waist | hips | within 4 cm |
-|---|---|---|---|---|
-| A — 41 women, 682 photos, controlled | 3.1 cm | 2.7 cm (was 6.4) | 2.6 cm | 71–76% |
-| B — 229 women, 547 photos, in the wild | 2.8 cm | 3.6 cm (was 6.9) | 3.0 cm | 63–77% |
+| checked on | bust | waist | hips |
+|---|---|---|---|
+| Virtual photos of the 1988 survey's women, natural waist (2,057 photos) | 1.5 (2.5) | 1.9 (6.5) | 1.3 (2.5) |
+| BodyM set A — real silhouettes, fitted clothing, controlled (682 photos) | 2.2 (3.1) | not comparable | 1.8 (2.7) |
+| BodyM set B — real silhouettes, in the wild (547 photos) | 2.5 (2.9) | not comparable | 2.2 (2.8) |
 
-| other checks | result |
-|---|---|
-| 203 catalog photos of fit models whose worn size is known | size preserved 115/115 |
-| standard photos and feet-cropped / knees-up variants | 40 of 42 accepted |
-| rotated (EXIF), mirrored, 4× size, 300 px, PNG with alpha, greyscale, dark | ≤ 1.8 cm drift |
+The first row's women also helped set the numbers; predicting each woman's waist from the *others*
+gives the same 1.9 cm. BodyM ([Amazon](https://registry.opendata.aws/bodym/)) is used only as a
+check and no number derives from it. Its waist is taped lower, near the navel, about 6 cm larger than
+the natural waist, so it can't score this one: the new reading sits 4.9–5.7 cm from it by design. The
+previous version was fitted to that lower waist, which is why it read 6.4 cm above the natural one.
 
-Limits, stated plainly: loose clothing hides the waist (on the catalog's loose silk pieces the
-outline reads it as the garment), which is why the photo step asks for fitted clothing and flags
-the waist when it can't be seen; and BodyM has no one with a waist under ~0.72 of their hips, so
-for very defined, fashion-model proportions the waist model extrapolates and can read high. The earlier, skeleton-based figures, measured
+No photo the previous version accepted is refused. Rotated, mirrored, dark, greyscale and 300 px
+copies of the same photo move the result by 0.2–0.6 cm on average, cropped ones by 0.7–0.9 cm.
+
+Limits, stated plainly: **the waist has not yet been checked on real women who were both photographed
+and taped at the natural waist** — no such data set could be found that allows commercial use. On six
+photos of two public figures the published waist was missed by 6.3 cm on average (11.9 before; bust
+3.0 against 2.5, hips 2.4 against 3.2), though published figures are not tape measurements. Loose clothing hides the waist, which is why the photo
+step asks for fitted clothing and flags the waist when it can't be seen.
+
+The earlier, skeleton-based figures, measured
 against 8 people not used in any calibration (65 Wikimedia Commons photos):
 
 | condition | mean absolute error |
@@ -1118,7 +1123,7 @@ statements attached to it:
 ```bash
 cd backend
 source venv/bin/activate
-python -m pytest tests/ -q                    # all 1,179
+python -m pytest tests/ -q                    # all 1,434
 python -m pytest tests/test_m7_fit_checker.py -q
 ```
 

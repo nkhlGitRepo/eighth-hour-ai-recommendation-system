@@ -12,7 +12,7 @@ import pytest
 import py_src.providers.anthropometry as A
 from py_src.providers.anthropometry import (
     SHOULDER_TO_ANKLE_RATIO,
-    circumferences_from_breadths,
+    bust_and_hips_from_breadths,
     combined_scale,
     pixels_to_cm_scale,
     silhouette_breadths,
@@ -163,10 +163,14 @@ class TestSilhouetteBreadths:
 
     def test_fuller_body_reads_fuller(self):
         """The reported failure: a fuller body came out far too small."""
-        slim = circumferences_from_breadths(self.measure(body_mask(hourglass(90, 70, 95))))
-        full = circumferences_from_breadths(self.measure(body_mask(hourglass(120, 105, 120))))
-        for field in ("bust", "waist", "hips"):
-            assert full[field] > slim[field] * 1.15, field
+        slim = self.measure(body_mask(hourglass(90, 70, 95)))
+        full = self.measure(body_mask(hourglass(120, 105, 120)))
+        a, b = (bust_and_hips_from_breadths(165, w) for w in (slim, full))
+        for field in ("bust", "hips"):
+            assert b[field] > a[field] * 1.15, field
+        waists = [A.waist_from_proportions(c["bust"], c["hips"], w["waist"], w["hips"])[0]
+                  for c, w in ((a, slim), (b, full))]
+        assert waists[1] > waists[0] * 1.15
 
     def test_waist_to_hip_ratio_follows_the_body(self):
         """The old estimator gave every photo the same 0.717."""
@@ -201,24 +205,90 @@ class TestSilhouetteBreadths:
         assert b["waist"] is None and b["quality"]["waist"] is None
 
 
-class TestCircumferences:
-    def test_population_mean_breadths_give_population_mean_circumferences(self):
-        c = circumferences_from_breadths({"bust": 26.93, "waist": 29.99, "hips": 35.38})
-        assert c == {"bust": 94.7, "waist": 86.1, "hips": 102.1}
+class TestWholeBodyScale:
+    """Head to feet is the customer's height -- when the photo shows both."""
+    HEIGHT = 165.0
 
-    def test_scales_linearly(self):
-        one = circumferences_from_breadths({"bust": 30, "waist": 25, "hips": 35})
-        two = circumferences_from_breadths({"bust": 60, "waist": 50, "hips": 70})
-        for field in one:
-            assert two[field] == pytest.approx(2 * one[field], abs=0.1)
+    def person(self, top=100, bottom=899):
+        mask = np.zeros((SIZE, SIZE), dtype=bool)
+        mask[top:bottom + 1, 450:551] = True
+        return mask
+
+    def scale(self, mask, nose=150, ankle=860, joints=None):
+        true_scale = self.HEIGHT / 800
+        return A.whole_body_scale(mask, nose, ankle, self.HEIGHT, joints or true_scale)
+
+    def test_the_outline_is_the_stated_height(self):
+        assert self.scale(self.person()) == pytest.approx(self.HEIGHT / 800)
+
+    def test_a_speck_elsewhere_does_not_stretch_the_body(self):
+        mask = self.person()
+        mask[5, 20] = mask[990, 900] = True
+        assert self.scale(mask) == pytest.approx(self.HEIGHT / 800)
+
+    @pytest.mark.parametrize("top,bottom", [(0, 899), (100, SIZE - 1)])
+    def test_a_cropped_body_is_not_used(self, top, bottom):
+        assert self.scale(self.person(top, bottom)) is None
+
+    def test_an_outline_that_disagrees_with_the_joints_is_not_used(self):
+        """A raised arm or a hem hiding the feet: the outline isn't her height."""
+        true_scale = self.HEIGHT / 800
+        near = 1 + 0.9 * A.MAX_SCALE_DISAGREEMENT
+        far = 1 + 1.1 * A.MAX_SCALE_DISAGREEMENT
+        assert self.scale(self.person(), joints=true_scale * near) is not None
+        assert self.scale(self.person(), joints=true_scale * far) is None
+        assert self.scale(self.person(), joints=true_scale * (2 - far)) is None
+
+    def test_nothing_at_the_nose_or_ankles_is_not_used(self):
+        assert self.scale(self.person(), nose=20) is None
+        assert self.scale(self.person(), ankle=950) is None
+
+
+class TestBustAndHips:
+    # An ordinary body: the survey women's median height and outline widths.
+    AVERAGE = {"bust": 27.0, "waist": 25.5, "hips": 34.5}
+
+    def test_an_ordinary_outline_gives_ordinary_measurements(self):
+        c = bust_and_hips_from_breadths(163, self.AVERAGE)
+        assert 85 < c["bust"] < 100 and 92 < c["hips"] < 106
+
+    @pytest.mark.parametrize("field", ["bust", "hips"])
+    def test_wider_reads_larger(self, field):
+        base = bust_and_hips_from_breadths(163, self.AVERAGE)[field]
+        wider = {k: v * 1.1 for k, v in self.AVERAGE.items()}
+        assert bust_and_hips_from_breadths(163, wider)[field] > base + 5
+
+    def test_a_hidden_width_leaves_the_others_measured(self):
+        """Hands over the waist: the bust and hips still come from the photo,
+        close to what they'd be with everything in view."""
+        full = bust_and_hips_from_breadths(163, self.AVERAGE)
+        part = bust_and_hips_from_breadths(163, {**self.AVERAGE, "waist": None})
+        for field in ("bust", "hips"):
+            assert part[field] == pytest.approx(full[field], abs=5)
+
+    def test_only_an_unread_field_is_empty(self):
+        c = bust_and_hips_from_breadths(163, {**self.AVERAGE, "bust": None})
+        assert c["bust"] is None and c["hips"] is not None
 
 
 class TestWaistFromProportions:
     """
-    The waist from the stated bust and hips plus the photo's waist:hip width
-    ratio (fitted on BodyM; see anthropometry.py). These pin the behaviour the
-    model exists for, not its coefficients.
+    The natural waist from the stated bust and hips plus the photo's waist:hip
+    width ratio (see anthropometry.py for the surveys behind it). These pin the
+    behaviour the model exists for, not its coefficients.
     """
+
+    @pytest.mark.parametrize("size", ["XXS", "XS", "S", "M", "L", "XL", "XXL"])
+    def test_it_measures_the_same_waist_as_the_official_chart(self, size):
+        """
+        The chart's waist is the natural waist. The previous model read one
+        nearer the navel, 3-9 cm larger for the very same bust and hips, so
+        ordinary customers looked a waist size too big for their own size.
+        """
+        from py_src.constants import STANDARD_SIZE_CHART
+        row = STANDARD_SIZE_CHART[size]
+        waist, _ = A.waist_from_proportions(row["bust"], row["hips"])
+        assert waist == pytest.approx(row["waist"], abs=2.7)   # half a waist size
 
     def test_a_narrower_waist_in_the_photo_reads_smaller(self):
         wide, _ = A.waist_from_proportions(100, 105, waist_breadth=32, hip_breadth=38)
@@ -233,8 +303,8 @@ class TestWaistFromProportions:
 
     def test_not_held_to_the_chart(self):
         """The tester: 107/90/107 with the hips of an M/L. The chart's waist for
-        those sizes is ~78-84 and held her ~8 cm low; a full-waisted outline must
-        be able to read well above it."""
+        those sizes is ~81-87; a full-waisted outline must be able to read well
+        above it."""
         from py_src.constants import STANDARD_SIZE_CHART
         waist, used_photo = A.waist_from_proportions(107, 107, waist_breadth=33.5, hip_breadth=38)
         assert used_photo
