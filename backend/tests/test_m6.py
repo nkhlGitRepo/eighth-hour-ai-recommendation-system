@@ -2,7 +2,7 @@
 
 import pytest
 from py_src.modules.m6_catalog_kb import CatalogKB, shape_affinity_score
-from py_src.constants import SHAPE_CATEGORY_AFFINITY
+from py_src.constants import BODY_SHAPE_CLASSES, MIN_RECOMMENDATIONS, SHAPE_CATEGORY_AFFINITY
 from py_src.utils.errors import ModuleError
 from tests.fixtures import PRODUCTS
 
@@ -44,13 +44,13 @@ class TestCatalogKB:
 
     def test_retrieval_by_category(self):
         """Should filter by category."""
-        results = self.catalog.retrieve({"shape_class": "pear", "categories": ["Tops"]})
+        results = self.catalog.retrieve({"shape_class": "pear", "categories": ["Tops"]}, min_results=0)
         assert len(results) > 0
         assert all(item["category"] == "Tops" for item in results)
 
     def test_retrieval_by_fabric(self):
         """Should filter by fabric."""
-        results = self.catalog.retrieve({"shape_class": "pear", "fabrics": ["Cotton"]})
+        results = self.catalog.retrieve({"shape_class": "pear", "fabrics": ["Cotton"]}, min_results=0)
         assert len(results) > 0
         assert all(item["fabric"] == "Cotton" for item in results)
 
@@ -313,7 +313,7 @@ class TestOccasionHandling:
 
     def test_retrieval_by_occasion_filter(self):
         """Occasion preference is a real hard filter."""
-        results = self.catalog.retrieve({"shape_class": "balanced", "occasions": ["evening"]})
+        results = self.catalog.retrieve({"shape_class": "balanced", "occasions": ["evening"]}, min_results=0)
         assert len(results) > 0
         assert all("evening" in item["occasions"] for item in results)
         skus = {item["sku"] for item in results}
@@ -481,6 +481,9 @@ class TestFilterRelaxation:
     relaxing (dropping) hard filters -- softest preference signal first --
     rather than ever returning fewer than that when the catalog physically
     has enough items to satisfy some relaxed version of the query.
+
+    The tests that check the exact cascade ask for min_results=2, because two
+    of these pieces are Red; the default minimum is checked on its own below.
     """
 
     def setup_method(self):
@@ -500,7 +503,7 @@ class TestFilterRelaxation:
             "preferred_silhouettes": ["fitted"],
             "occasions": ["date_night"],
             "k": 10,
-        })
+        }, min_results=2)
         skus = {item["sku"] for item in results}
         assert skus == {"item-a-red-fitted-vest", "item-c-red-fitted-dress"}
         # Color and silhouette were never relaxed -- both survivors still
@@ -517,7 +520,7 @@ class TestFilterRelaxation:
             "preferred_silhouettes": ["fitted"],
             "occasions": ["date_night"],
             "k": 10,
-        })
+        }, min_results=2)
         # If this over-relaxed all the way to dropping color too, item-b
         # (Blue) or item-d (Green) would leak in.
         skus = {item["sku"] for item in results}
@@ -537,7 +540,7 @@ class TestFilterRelaxation:
             "preferred_silhouettes": ["flowing"],
             "occasions": ["work"],
             "k": 10,
-        })
+        }, min_results=2)
         skus = {item["sku"] for item in results}
         assert skus == {"item-a-red-fitted-vest", "item-c-red-fitted-dress"}
 
@@ -571,7 +574,7 @@ class TestFilterRelaxation:
             "size": "XXL",
             "k": 10,
         })
-        assert len(results) >= 2
+        assert len(results) >= MIN_RECOMMENDATIONS
 
     def test_min_results_zero_disables_relaxation(self):
         """Explicit opt-out: callers that need exact filter semantics (e.g.
@@ -609,7 +612,7 @@ class TestFilterRelaxation:
             "shape_class": "balanced",
             "preferred_colors": ["Red"],
             "k": 10,
-        })
+        }, min_results=2)
         skus = {item["sku"] for item in results}
         assert skus == {"item-a-red-fitted-vest", "item-c-red-fitted-dress"}
 
@@ -622,6 +625,44 @@ class TestFilterRelaxation:
         })
         scores = [shape_affinity_score("pear", item) for item in results]
         assert scores == sorted(scores, reverse=True)
+
+    def test_every_combination_of_choices_gets_the_minimum_with_matches_first(self):
+        """However narrow her choices, she sees at least MIN_RECOMMENDATIONS
+        pieces, and the ones that match all of them lead."""
+        assert MIN_RECOMMENDATIONS == 3
+        for shape in BODY_SHAPE_CLASSES:
+            for color in ("Red", "Blue", "Green", "Purple", "Yellow"):
+                for silhouette in ("fitted", "flowing", "straight"):
+                    for occasion in ("work", "casual", "date_night"):
+                        query = {
+                            "shape_class": shape, "preferred_colors": [color],
+                            "preferred_silhouettes": [silhouette], "occasions": [occasion], "k": 10,
+                        }
+                        exact = [i["sku"] for i in self.catalog.retrieve(query, min_results=0)]
+                        shown = [i["sku"] for i in self.catalog.retrieve(query)]
+                        assert len(shown) >= MIN_RECOMMENDATIONS, query
+                        assert len(set(shown)) == len(shown), query
+                        assert shown[:len(exact)] == exact, query
+
+    def test_pieces_matching_more_of_her_choices_stay_first_after_relaxation(self):
+        """The one piece in her colour leads the list, even when widening the
+        search brings in pieces that suit her shape better."""
+        for shape in BODY_SHAPE_CLASSES:
+            for color in ("Blue", "Green"):  # one piece each
+                results = self.catalog.retrieve({
+                    "shape_class": shape, "preferred_colors": [color], "k": 10,
+                })
+                assert len(results) == len(RELAXATION_PRODUCTS)
+                assert color in results[0]["colors"], (shape, color)
+                rest = [shape_affinity_score(shape, item) for item in results[1:]]
+                assert rest == sorted(rest, reverse=True)
+
+    def test_the_cut_to_k_keeps_the_closest_match(self):
+        for shape in BODY_SHAPE_CLASSES:
+            results = self.catalog.retrieve({
+                "shape_class": shape, "preferred_colors": ["Green"], "k": 2,
+            })
+            assert results[0]["sku"] == "item-d-green-straight-skirt"
 
     def test_catalog_smaller_than_minimum_returns_what_exists_without_erroring(self):
         """A catalog with fewer than MIN_RECOMMENDATIONS items total must not

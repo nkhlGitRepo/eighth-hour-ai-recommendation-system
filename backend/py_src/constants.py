@@ -516,7 +516,7 @@ CATEGORY_TO_SIZE_PROFILE_KEY = {
 # progressive filter relaxation (see M6CatalogKB.retrieve()) when the
 # customer's full preference set is narrow enough to otherwise return
 # fewer than this many matches.
-MIN_RECOMMENDATIONS = 2
+MIN_RECOMMENDATIONS = 3
 
 # Order in which hard filters are relaxed (dropped one at a time) when the
 # fully-strict filter set doesn't yield MIN_RECOMMENDATIONS candidates.

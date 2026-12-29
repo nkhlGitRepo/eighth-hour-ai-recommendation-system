@@ -76,11 +76,12 @@ def test_bottoms_are_filtered_by_the_bottom_size(divergent_session):
     top_size, skirt_size = sizes["tops"], sizes["skirts"]
 
     # Enough stock in her own size that the strict pass already meets
-    # MIN_RECOMMENDATIONS. With a two-item catalog M6 correctly relaxes the size
+    # MIN_RECOMMENDATIONS (three). With a smaller catalog M6 correctly relaxes the size
     # filter to fill the page, which would mask the very thing under test.
     catalog = CatalogKB([
         item("skirt-her-size", "Skirts", [skirt_size]),
         item("skirt-her-size-2", "Skirts", [skirt_size]),
+        item("skirt-her-size-3", "Skirts", [skirt_size]),
         item("skirt-wrong-size", "Skirts", [top_size]),
     ])
     engine = RecommendationEngine(catalog, tracker)
@@ -102,6 +103,7 @@ def test_tops_are_still_filtered_by_the_top_size(divergent_session):
     catalog = CatalogKB([
         item("top-her-size", "Tops", [top_size], silhouette="fitted", length="Short"),
         item("top-her-size-2", "Tops", [top_size], silhouette="fitted", length="Short"),
+        item("top-her-size-3", "Tops", [top_size], silhouette="fitted", length="Short"),
         item("top-wrong-size", "Tops", [skirt_size], silhouette="fitted", length="Short"),
     ])
     engine = RecommendationEngine(catalog, tracker)

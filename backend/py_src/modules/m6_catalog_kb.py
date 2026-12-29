@@ -351,6 +351,8 @@ class CatalogKB:
             candidates = self._apply_hard_filters(all_items, safe_query, active_filters)
 
             relaxed = []
+            # How many filters had been dropped when each piece first matched.
+            dropped_for = {item["sku"]: 0 for item in candidates}
             target = min(min_results, k) if min_results else 0
             remaining_to_drop = list(FILTER_RELAXATION_ORDER)
             while len(candidates) < target and remaining_to_drop:
@@ -358,6 +360,8 @@ class CatalogKB:
                 active_filters.remove(dropped)
                 relaxed.append(dropped)
                 candidates = self._apply_hard_filters(all_items, safe_query, active_filters)
+                for item in candidates:
+                    dropped_for.setdefault(item["sku"], len(relaxed))
 
             if relaxed:
                 logger.info(
@@ -371,15 +375,15 @@ class CatalogKB:
             # same two-tier ordering without a separate tiebreak key -- see
             # shape_affinity_score() above.
             #
-            # If the size filter had to be relaxed, pieces she can buy in her
-            # own size still come first, so the cut to k can't drop them in
-            # favour of pieces that don't come in her size (M5 tells her which
-            # those are and what the closest size is).
-            size_relaxed = "size" in relaxed
+            # If filters had to be relaxed, pieces that matched before a filter
+            # was dropped still come first: the only piece in her colour leads,
+            # and since size is dropped last, pieces in her own size stay ahead
+            # of those that aren't (M5 tells her which those are and what the
+            # closest size is). The cut to k can't drop them either.
             results = sorted(
                 candidates,
                 key=lambda item: (
-                    size_relaxed and self._stocked_in_her_size(item, safe_query),
+                    -dropped_for[item["sku"]],
                     shape_affinity_score(shape_class, item),
                 ),
                 reverse=True,

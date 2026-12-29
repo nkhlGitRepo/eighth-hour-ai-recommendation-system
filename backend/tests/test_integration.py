@@ -81,7 +81,8 @@ class TestIntegration:
     def test_workflow_integrate_fabric_preferences(self):
         """Should integrate fabric preferences."""
         profile = self.profiler.profile(MEASUREMENTS["pear"])
-        results = self.catalog.retrieve({"shape_class": profile["shape_class"], "fabrics": ["Cotton"], "k": 5})
+        results = self.catalog.retrieve({"shape_class": profile["shape_class"], "fabrics": ["Cotton"], "k": 5}, min_results=0)
+        assert results
         for result in results:
             assert result["fabric"] == "Cotton"
 

@@ -6,6 +6,7 @@ import os
 from py_src.modules.m1_intake_orchestrator import IntakeOrchestrator
 from py_src.modules.m5_recommendation_engine import RecommendationEngine
 from py_src.modules.m6_catalog_kb import CatalogKB
+from py_src.constants import MIN_RECOMMENDATIONS
 from py_src.guardrails.consent_tracker import ConsentTracker
 from py_src.persistence.session_repository import SQLiteSessionRepository
 from py_src.utils.errors import ModuleError, GuardrailError
@@ -313,9 +314,10 @@ class TestM5RecommendationGeneration:
             category_filter=["Tops"],
             k=20,
         )
-        # All results should be from Tops category
-        for rec in recs:
-            assert rec["category"] == "Tops"
+        # The catalog's two Tops lead; other pieces only make up the minimum.
+        tops = sum(p["category"] == "Tops" for p in PRODUCTS)
+        assert tops == 2 and len(recs) >= MIN_RECOMMENDATIONS
+        assert [rec["category"] == "Tops" for rec in recs] == [True] * tops + [False] * (len(recs) - tops)
 
     def test_recommendations_match_shape_class(self, recommendation_engine, completed_session, consent_tracker):
         """Recommendations should be relevant to user's shape class."""
