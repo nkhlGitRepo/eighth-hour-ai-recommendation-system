@@ -1677,6 +1677,20 @@ async def store_get_profile(customer: dict = Depends(get_store_customer)):
         _store_errors("profile", err)
 
 
+@app.get("/shopify/body")
+async def store_get_body(customer: dict = Depends(get_store_customer)):
+    """The numbers her own 3D figure is drawn from: sent only to her, only when
+    she opens it. Null until she has a finished profile."""
+    try:
+        session = session_repo.get_latest_completed_session_by_user(customer["user_id"])
+        if session is None or session.body_measurements is None:
+            return {"body": None}
+        kept = session.body_measurements
+        return {"body": {f: getattr(kept, f) for f in ("bust", "waist", "hips", "height")}}
+    except Exception as err:
+        _store_errors("body", err)
+
+
 @app.post("/shopify/restore")
 async def store_restore_profile(request: StoreRestoreRequest, customer: dict = Depends(get_store_customer)):
     """Rebuild her profile from the encrypted backup in her browser, after the

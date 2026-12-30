@@ -69,8 +69,9 @@ backup is set up ([backend/DATA_BACKUP.md](../backend/DATA_BACKUP.md)).
   styles, SKUs, silhouettes, occasions and the six launch colours, from the brand's
   "Capsule 1 for website" sheet. A product is used only when **every** SKU on it is
   listed under one style — so the Essentials being retired never appear.
-- **Measurements stay on the server.** Once entered, they are never sent back to a
-  browser. A backup of the profile is kept in her browser, **encrypted** with a key
+- **Measurements stay on the server.** Once entered, they are sent back to a browser in
+  one case only: `GET /shopify/body` gives the signed-in customer her own height, bust,
+  waist and hips, to draw her 3D body (draft theme only for now). A backup of the profile is kept in her browser, **encrypted** with a key
   only the API has, so the profile survives the API's free hosting wiping its
   database on restart. With the data backup set up, the API also keeps an encrypted
   copy of its whole database elsewhere ([backend/DATA_BACKUP.md](../backend/DATA_BACKUP.md)).
